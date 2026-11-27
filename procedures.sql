@@ -1,17 +1,70 @@
 -- -------------------------------------------------------------------------
--- procedures.sql - controlled write paths (transactions + ownership checks)
--- notes:
+-- procedures.sql - controlled write paths, business-rule triggers, and
+-- scheduled archival
 -- run order: after build-shows.sql, seed-data.sql, and user-views.sql
 -- -------------------------------------------------------------------------
 USE `showsdb`;
- 
+
+DROP TRIGGER IF EXISTS `trg_shows_age_check_insert`;
+DROP TRIGGER IF EXISTS `trg_shows_age_check_update`;
+DROP TRIGGER IF EXISTS `trg_upcoming_no_past_overlap`;
 DROP PROCEDURE IF EXISTS `add_show`;
 DROP PROCEDURE IF EXISTS `add_artist_to_lineup`;
 DROP PROCEDURE IF EXISTS `archive_past_shows`;
 DROP EVENT IF EXISTS `ev_archive_past_shows`;
- 
+
 DELIMITER $$
- 
+
+-- -------------------------------------------------------------------------
+-- TRIGGERS: Cross-table business rules that SQL CHECK constraints cannot express
+-- -------------------------------------------------------------------------
+
+-- Enforce age-restriction consistency between Venue.liquor_19_plus and Shows.all_ages:
+-- A 19+ liquor-licensed venue cannot host an all-ages show.
+CREATE TRIGGER `trg_shows_age_check_insert`
+BEFORE INSERT ON `Shows`
+FOR EACH ROW
+BEGIN
+    DECLARE v_liquor BOOLEAN DEFAULT FALSE;
+    SELECT `liquor_19_plus` INTO v_liquor
+      FROM `Venue`
+     WHERE `name` = NEW.`venue_name`;
+
+    IF v_liquor = TRUE AND NEW.`all_ages` = TRUE THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Age restriction conflict: a 19+ liquor-licensed venue cannot host an all-ages show';
+    END IF;
+END$$
+
+CREATE TRIGGER `trg_shows_age_check_update`
+BEFORE UPDATE ON `Shows`
+FOR EACH ROW
+BEGIN
+    DECLARE v_liquor BOOLEAN DEFAULT FALSE;
+    SELECT `liquor_19_plus` INTO v_liquor
+      FROM `Venue`
+     WHERE `name` = NEW.`venue_name`;
+
+    IF v_liquor = TRUE AND NEW.`all_ages` = TRUE THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Age restriction conflict: a 19+ liquor-licensed venue cannot host an all-ages show';
+    END IF;
+END$$
+
+-- Enforce disjointness: a show already archived in PastShow cannot be re-added
+-- as an UpcomingShow.
+CREATE TRIGGER `trg_upcoming_no_past_overlap`
+BEFORE INSERT ON `UpcomingShow`
+FOR EACH ROW
+BEGIN
+    IF EXISTS (SELECT 1 FROM `PastShow`
+                WHERE `venue_name` = NEW.`venue_name`
+                  AND `date_time`  = NEW.`date_time`) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Disjoint subclass violation: show already exists in PastShow';
+    END IF;
+END$$
+
 -- -------------------------------------------------------------------------
 -- add_show: create a new UPCOMING show atomically (Shows + UpcomingShow +
 -- optionally Books). Pass p_promoter to book it as that promoter (caller must
@@ -33,15 +86,15 @@ BEGIN
         ROLLBACK;
         RESIGNAL;
     END;
- 
+
     IF NOT EXISTS (SELECT 1 FROM `Venue` WHERE `name` = p_venue) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'add_show: no such venue';
     END IF;
- 
+
     IF p_when <= NOW() THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'add_show: date_time must be in the future';
     END IF;
- 
+
     IF p_promoter IS NOT NULL THEN
         IF NOT EXISTS (SELECT 1 FROM `UserPromoter`
                         WHERE `username` = `current_app_user`()
@@ -55,21 +108,21 @@ BEGIN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'add_show: you do not manage that venue';
     END IF;
- 
+
     START TRANSACTION;
         INSERT INTO `Shows` (`venue_name`, `date_time`, `name`, `all_ages`)
         VALUES (p_venue, p_when, p_name, p_all_ages);
- 
+
         INSERT INTO `UpcomingShow` (`venue_name`, `date_time`, `ticket_link`, `price`)
         VALUES (p_venue, p_when, p_ticket_link, IFNULL(p_price, 0.00));
- 
+
         IF p_promoter IS NOT NULL THEN
             INSERT INTO `Books` (`promoter_name`, `venue_name`, `date_time`)
             VALUES (p_promoter, p_venue, p_when);
         END IF;
     COMMIT;
 END$$
- 
+
 -- -------------------------------------------------------------------------
 -- add_artist_to_lineup: put an artist on an UPCOMING show. Allowed for the
 -- manager of the venue, or a promoter who is booking that show.
@@ -88,13 +141,13 @@ BEGIN
         ROLLBACK;
         RESIGNAL;
     END;
- 
+
     IF NOT EXISTS (SELECT 1 FROM `UpcomingShow`
                     WHERE `venue_name` = p_venue AND `date_time` = p_when) THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'add_artist_to_lineup: no such upcoming show';
     END IF;
- 
+
     IF NOT EXISTS (SELECT 1 FROM `UserVenue`
                     WHERE `username` = `current_app_user`() AND `venue_name` = p_venue)
        AND NOT EXISTS (SELECT 1
@@ -106,13 +159,13 @@ BEGIN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'add_artist_to_lineup: you do not manage this venue or book this show';
     END IF;
- 
+
     START TRANSACTION;
         INSERT INTO `PlaysAt` (`artist_name`, `venue_name`, `date_time`, `set_time`, `billing_order`)
         VALUES (p_artist, p_venue, p_when, p_set_time, p_billing_order);
     COMMIT;
 END$$
- 
+
 -- -------------------------------------------------------------------------
 -- archive_past_shows: replaces the "becomes" diamond in the ER diagram.
 -- Moves every show whose date has passed from UpcomingShow to PastShow.
@@ -127,22 +180,21 @@ BEGIN
         ROLLBACK;
         RESIGNAL;
     END;
- 
+
     START TRANSACTION;
         INSERT INTO `PastShow` (`venue_name`, `date_time`)
         SELECT `venue_name`, `date_time` FROM `UpcomingShow` WHERE `date_time` < NOW();
         SET v_moved = ROW_COUNT();
- 
+
         DELETE FROM `UpcomingShow` WHERE `date_time` < NOW();
     COMMIT;
- 
+
     SELECT v_moved AS `shows_archived`;
 END$$
- 
+
 DELIMITER ;
- 
+
 -- Runs the archive once a day. Needs:  SET GLOBAL event_scheduler = ON;
 CREATE EVENT `ev_archive_past_shows`
     ON SCHEDULE EVERY 1 DAY
     DO CALL `archive_past_shows`();
- 

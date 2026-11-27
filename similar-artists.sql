@@ -8,7 +8,7 @@
 -- E. v_public_similar_artists                    (A as a view for everyone)
 -- =========================================================================
 USE showsdb;
- 
+
 -- A. Genre similarity. Jaccard score = shared genres / genres in either artist.
 --    a.artist_name < b.artist_name lists each pair once.
 WITH genre_counts AS (
@@ -26,7 +26,7 @@ FROM shared s
 JOIN genre_counts ga ON ga.`artist_name` = s.artist_a
 JOIN genre_counts gb ON gb.`artist_name` = s.artist_b
 ORDER BY similarity DESC, s.artist_a, s.artist_b;
- 
+
 -- B. Co-billing: pairs that have shared a show.
 SELECT a.`artist_name` AS artist, b.`artist_name` AS played_with,
        COUNT(*) AS shows_together, MAX(a.`date_time`) AS most_recent
@@ -36,7 +36,7 @@ JOIN `PlaysAt` b ON  b.`venue_name` = a.`venue_name`
                  AND b.`artist_name` <> a.`artist_name`
 GROUP BY a.`artist_name`, b.`artist_name`
 ORDER BY a.`artist_name`, shows_together DESC, b.`artist_name`;
- 
+
 -- C. Degrees of separation through shared bills, starting from one artist
 --    (change 'The Beths'). The path check stops the recursion from looping.
 WITH RECURSIVE cobill AS (
@@ -60,14 +60,14 @@ FROM (SELECT artist, hops, path,
       FROM reach) t
 WHERE rn = 1
 ORDER BY hops, artist;
- 
+
 -- D1. Rank artists by shows played at each venue.
 SELECT `venue_name`, `artist_name`, COUNT(*) AS shows_played,
        RANK() OVER (PARTITION BY `venue_name` ORDER BY COUNT(*) DESC) AS venue_rank
 FROM `PlaysAt`
 GROUP BY `venue_name`, `artist_name`
 ORDER BY `venue_name`, venue_rank, `artist_name`;
- 
+
 -- D2. Each artist's show and the one after it.
 SELECT `artist_name`, `venue_name`, `date_time`,
        LEAD(`date_time`) OVER w AS next_show,
@@ -75,7 +75,7 @@ SELECT `artist_name`, `venue_name`, `date_time`,
 FROM `PlaysAt`
 WINDOW w AS (PARTITION BY `artist_name` ORDER BY `date_time`)
 ORDER BY `artist_name`, `date_time`;
- 
+
 -- E. Public "similar artists" view: every artist, who is similar, and how much.
 CREATE OR REPLACE VIEW `v_public_similar_artists` AS
 SELECT x.`artist_name` AS artist, y.`artist_name` AS similar_artist,
@@ -84,7 +84,6 @@ SELECT x.`artist_name` AS artist, y.`artist_name` AS similar_artist,
 FROM `ArtistGenre` x
 JOIN `ArtistGenre` y ON x.`genre` = y.`genre` AND x.`artist_name` <> y.`artist_name`
 GROUP BY x.`artist_name`, y.`artist_name`;
- 
+
 GRANT SELECT ON `showsdb`.`v_public_similar_artists`
     TO 'fan_role','artist_role','promoter_role','venue_role';
- 

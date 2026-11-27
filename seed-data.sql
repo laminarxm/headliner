@@ -1,11 +1,10 @@
 -- =========================================================================
--- seed-data.sql
--- notes:
+-- seed-data.sql - baseline demo dataset (compatible with test-permissions.sh)
+-- notes: For 500+ row analytics stress-testing, run seed-large.sql after this.
 -- =========================================================================
 USE showsdb;
- 
--- Insert Venues
 
+-- Insert Venues
 INSERT INTO `Venue` (`name`, `address`, `tech_info`, `rate`, `hours`, `contact_info`, `capacity`, `liquor_19_plus`, `note`) VALUES
 ('Capital Ballroom', '858 Yates St, Victoria, BC', 'Full house PA, 32-ch digital desk', 1500.00, '19:00 - 02:00', 'booking@thecapitalballroom.com', 550, TRUE, 'Load-in via back alley'),
 ('Quadratic Sound', '655 Queens Ave, Victoria, BC', 'Quadraphonic sound system, backline available', 450.00, '18:00 - 23:30', 'info@quadraticsound.com', 150, FALSE, 'All-ages DIY community space');
@@ -16,7 +15,7 @@ INSERT INTO `Artist` (`name`, `since`, `bio`, `bandcamp`, `contact_info`) VALUES
 ('Frog Eyes', '2001-01-15', 'Victoria-based indie art-rock band.', 'https://frogeyes.bandcamp.com', 'carey@frogeyes.ca'),
 ('Bootlicker', '2018-03-10', 'Hardcore punk from coastal BC.', 'https://bootlicker.bandcamp.com', 'bootlickerhc@gmail.com');
 
--- Insert 4NF Artist Members & Genres (Demonstrating MVD preservation without redundancy)
+-- Insert 4NF Artist Members & Genres
 INSERT INTO `ArtistMember` (`artist_name`, `member_name`) VALUES
 ('The Beths', 'Elizabeth Stokes'),
 ('The Beths', 'Jonathan Pearce'),
@@ -67,7 +66,6 @@ INSERT INTO `PlaysAt` (`artist_name`, `venue_name`, `date_time`, `set_time`, `bi
 ('Frog Eyes', 'Quadratic Sound', '2026-11-20 19:00:00', '19:45:00', 2),
 ('Frog Eyes', 'Capital Ballroom', '2026-09-12 20:00:00', '21:00:00', 1);
 
--- Demonstrating multiple promoters co-booking a single show
 INSERT INTO `Books` (`promoter_name`, `venue_name`, `date_time`) VALUES
 ('Atomique Productions', 'Capital Ballroom', '2026-11-15 20:00:00'),
 ('Atomique Productions', 'Quadratic Sound', '2026-11-20 19:00:00'),
@@ -84,9 +82,7 @@ INSERT INTO `Contact` (`promoter_name`, `venue_name`) VALUES
 ('Atomique Productions', 'Quadratic Sound'),
 ('Gigtoria Collective', 'Quadratic Sound');
 
--- Insert App Users and the entities they manage.
--- (The fan account 'fan1' is a plain MySQL account with no AppUser row:
---  basic users don't manage anything.)
+-- Insert App Users and the entities they manage
 INSERT INTO `AppUser` (`username`, `display_name`, `email`) VALUES
 ('alice', 'Alice (manages The Beths)', 'alice@gmail.com'),
 ('carey', 'Carey (manages Frog Eyes)', 'carey@frogeyes.ca'),
@@ -94,15 +90,15 @@ INSERT INTO `AppUser` (`username`, `display_name`, `email`) VALUES
 ('gina', 'Gina (Gigtoria Collective)', 'gina@gigtoria.com'),
 ('vera', 'Vera (Capital Ballroom manager)', 'cap_ballroom_booking@hotmail.com'),
 ('quinn', 'Quinn (Quadratic Sound manager)',  'quinn_quad@yahoo.ca');
- 
+
 INSERT INTO `UserArtist` (`username`, `artist_name`) VALUES
 ('alice', 'The Beths'),
 ('carey', 'Frog Eyes');
- 
+
 INSERT INTO `UserPromoter` (`username`, `promoter_name`) VALUES
 ('pat',  'Atomique Productions'),
 ('gina', 'Gigtoria Collective');
- 
+
 INSERT INTO `UserVenue` (`username`, `venue_name`) VALUES
 ('vera', 'Capital Ballroom'),
 ('quinn', 'Quadratic Sound');

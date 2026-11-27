@@ -1,18 +1,25 @@
 -- =========================================================================
--- build-shows.sql - schema for local-shows
--- note: DROPS allows for database to be re-run
--- run order: build-shows, seed-data.sql, user-views.sql, procedures.sql,
--- permissions.sql
+-- build-shows.sql - schema for local-shows (Sprint 2 Complete)
+-- note: DROPS allows for database to be re-run cleanly
+-- run order:
+--   1. build-shows.sql
+--   2. seed-data.sql
+--   3. (optional, for 500+ row stress test) seed-large.sql
+--   4. user-views.sql
+--   5. procedures.sql
+--   6. permissions.sql
+--   7. similar-artists.sql
+--   8. sample-queries.sql / analytics-queries.sql
 -- =========================================================================
 
 DROP DATABASE IF EXISTS `showsdb`;
 CREATE DATABASE `showsdb` CHARACTER SET utf8mb4;
 USE `showsdb`;
- 
+
 -- =========================================================================
 -- 1. STRONG ENTITY SETS (BCNF & 4NF Single-Valued Attributes)
 -- =========================================================================
- 
+
 CREATE TABLE `Venue` (
     `name` VARCHAR(100) PRIMARY KEY,
     `address` VARCHAR(255) NOT NULL,
@@ -22,9 +29,11 @@ CREATE TABLE `Venue` (
     `contact_info` VARCHAR(255) NOT NULL,
     `capacity` INT UNSIGNED,
     `liquor_19_plus` BOOLEAN NOT NULL DEFAULT FALSE,
-    `note` TEXT
+    `note` TEXT,
+    CONSTRAINT `chk_venue_capacity` CHECK (`capacity` IS NULL OR `capacity` > 0),
+    CONSTRAINT `chk_venue_rate`     CHECK (`rate` IS NULL OR `rate` >= 0.00)
 );
- 
+
 CREATE TABLE `Artist` (
     `name` VARCHAR(100) PRIMARY KEY,
     `since` DATE,
@@ -32,14 +41,14 @@ CREATE TABLE `Artist` (
     `bandcamp` VARCHAR(255),
     `contact_info` VARCHAR(255) NOT NULL
 );
- 
+
 CREATE TABLE `Promoter` (
     `name` VARCHAR(100) PRIMARY KEY,
     `since` DATE,
     `bio` TEXT,
     `contact_info` VARCHAR(255) NOT NULL
 );
- 
+
 -- =========================================================================
 -- 2. 4NF DECOMPOSED RELATIONS (Preserving MVDs)
 -- Isolates independent multi-valued attributes:
@@ -47,8 +56,7 @@ CREATE TABLE `Promoter` (
 --   artist_name ->> genre
 --   promoter_name ->> genre
 -- =========================================================================
- 
- 
+
 CREATE TABLE `ArtistMember` (
     `artist_name` VARCHAR(100),
     `member_name` VARCHAR(100),
@@ -56,7 +64,7 @@ CREATE TABLE `ArtistMember` (
     FOREIGN KEY (`artist_name`) REFERENCES `Artist`(`name`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 CREATE TABLE `ArtistGenre` (
     `artist_name` VARCHAR(100),
     `genre` VARCHAR(50),
@@ -64,7 +72,7 @@ CREATE TABLE `ArtistGenre` (
     FOREIGN KEY (`artist_name`) REFERENCES `Artist`(`name`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 CREATE TABLE `PromoterGenre` (
     `promoter_name` VARCHAR(100),
     `genre` VARCHAR(50),
@@ -72,13 +80,13 @@ CREATE TABLE `PromoterGenre` (
     FOREIGN KEY (`promoter_name`) REFERENCES `Promoter`(`name`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 -- =========================================================================
 -- 3. WEAK ENTITY SET: SHOWS (Supported by VENUE via "happen @")
 -- Recognizable in SQL DDL because PART OF the primary key (`venue_name`)
 -- is also a foreign key referencing `Venue`(`name`).
 -- =========================================================================
- 
+
 CREATE TABLE `Shows` (
     `venue_name` VARCHAR(100),
     `date_time` DATETIME,
@@ -88,23 +96,24 @@ CREATE TABLE `Shows` (
     FOREIGN KEY (`venue_name`) REFERENCES `Venue`(`name`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 -- =========================================================================
 -- 4. INHERITANCE SUBSETS ("isa" Subclasses of SHOWS)
 -- Matches the subset pattern where the ENTIRE primary key of the subclass
 -- is also a foreign key referencing the superclass primary key.
 -- =========================================================================
- 
+
 CREATE TABLE `UpcomingShow` (
     `venue_name` VARCHAR(100),
     `date_time` DATETIME,
     `ticket_link` VARCHAR(255),
     `price` DECIMAL(8, 2) NOT NULL DEFAULT 0.00,
     PRIMARY KEY (`venue_name`, `date_time`),
+    CONSTRAINT `chk_upcoming_price` CHECK (`price` >= 0.00),
     FOREIGN KEY (`venue_name`, `date_time`) REFERENCES `Shows`(`venue_name`, `date_time`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 CREATE TABLE `PastShow` (
     `venue_name` VARCHAR(100),
     `date_time` DATETIME,
@@ -113,14 +122,11 @@ CREATE TABLE `PastShow` (
     FOREIGN KEY (`venue_name`, `date_time`) REFERENCES `Shows`(`venue_name`, `date_time`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 -- =========================================================================
 -- 5. MANY-TO-MANY RELATIONSHIP RELATIONS
--- For each involved entity set, its identifiers become attributes, any
--- relationship attributes are included, and the combination of foreign
--- identifiers forms the primary key.
 -- =========================================================================
- 
+
 -- Relationship: ARTIST — plays @ — SHOWS
 CREATE TABLE `PlaysAt` (
     `artist_name` VARCHAR(100),
@@ -132,12 +138,13 @@ CREATE TABLE `PlaysAt` (
     -- Two acts can't share a billing slot at the same show (so there is only
     -- ever one headliner, billing_order = 1). NULLs are still allowed.
     UNIQUE KEY `uq_plays_billing` (`venue_name`, `date_time`, `billing_order`),
+    CONSTRAINT `chk_plays_billing_order` CHECK (`billing_order` IS NULL OR `billing_order` >= 1),
     FOREIGN KEY (`artist_name`) REFERENCES `Artist`(`name`)
         ON DELETE CASCADE ON UPDATE CASCADE,
     FOREIGN KEY (`venue_name`, `date_time`) REFERENCES `Shows`(`venue_name`, `date_time`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 -- Relationship: PROMOTER — books — SHOWS
 CREATE TABLE `Books` (
     `promoter_name` VARCHAR(100),
@@ -149,7 +156,7 @@ CREATE TABLE `Books` (
     FOREIGN KEY (`venue_name`, `date_time`) REFERENCES `Shows`(`venue_name`, `date_time`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 -- Relationship: ARTIST — represents — PROMOTER
 CREATE TABLE `Represents` (
     `artist_name` VARCHAR(100),
@@ -160,7 +167,7 @@ CREATE TABLE `Represents` (
     FOREIGN KEY (`promoter_name`) REFERENCES `Promoter`(`name`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 -- Relationship: PROMOTER — contact — VENUE
 CREATE TABLE `Contact` (
     `promoter_name` VARCHAR(100),
@@ -171,25 +178,21 @@ CREATE TABLE `Contact` (
     FOREIGN KEY (`venue_name`) REFERENCES `Venue`(`name`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 -- =========================================================================
 -- 6. USER ACCOUNTS
--- Integrates user-views.sql
+-- Integrates user-views.sql and permissions.sql
 -- AppUser.username must match the MySQL account name (ex. 'alice')
--- There is no 'role' column as a person's role(s) is derived from where they
--- appear in linked table(s) (storing role twice could cause a disagreement).
--- For example, a musician can also be a promoter
--- Each link table is many-to-many: a band can have several managers, and one
--- person can manage several acts. Separate link tables (rather than one
--- generic (entity_type, entity_name) table) keep real foreign keys.
+-- Role(s) are derived from link tables so one person can hold multiple roles
+-- with real foreign keys.
 -- =========================================================================
- 
+
 CREATE TABLE `AppUser` (
     `username` VARCHAR(50) PRIMARY KEY,
     `display_name` VARCHAR(100) NOT NULL,
     `email` VARCHAR(200)
 );
- 
+
 CREATE TABLE `UserArtist` (
     `username` VARCHAR(50),
     `artist_name` VARCHAR(100),
@@ -199,7 +202,7 @@ CREATE TABLE `UserArtist` (
     FOREIGN KEY (`artist_name`) REFERENCES `Artist` (`name`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 CREATE TABLE `UserPromoter` (
     `username` VARCHAR(50),
     `promoter_name` VARCHAR(100),
@@ -209,7 +212,7 @@ CREATE TABLE `UserPromoter` (
     FOREIGN KEY (`promoter_name`) REFERENCES `Promoter` (`name`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
+
 CREATE TABLE `UserVenue` (
     `username` VARCHAR(50),
     `venue_name` VARCHAR(100),
@@ -219,4 +222,3 @@ CREATE TABLE `UserVenue` (
     FOREIGN KEY (`venue_name`) REFERENCES `Venue` (`name`)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
- 
